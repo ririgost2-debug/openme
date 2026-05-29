@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pure Shell — загрузка</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: #000;
+            font-family: 'Courier New', monospace;
+            height: 100vh;
+            overflow: hidden;
+        }
+        /* Экран загрузки */
+        .boot-screen {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: #000;
+            z-index: 100;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: #0f0;
+            transition: opacity 1s ease;
+        }
+        .boot-content {
+            text-align: center;
+            width: 80%;
+            max-width: 500px;
+        }
+        .spinner {
+            width: 40px;
+            height: 40px;
+            margin: 20px auto;
+            border: 3px solid #0f0;
+            border-top: 3px solid transparent;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        .progress-bar {
+            width: 100%;
+            height: 20px;
+            background: #111;
+            border: 1px solid #0f0;
+            margin: 20px 0;
+            border-radius: 0;
+            overflow: hidden;
+        }
+        .progress-fill {
+            width: 0%;
+            height: 100%;
+            background: #0f0;
+            transition: width 0.05s linear;
+        }
+        .percent {
+            font-size: 20px;
+            margin-top: 10px;
+        }
+        .boot-text {
+            font-size: 14px;
+            margin-top: 20px;
+            color: #0a3a0a;
+        }
+        /* Терминал (скрыт до загрузки) */
+        .terminal-container {
+            display: none;
+            width: 100%;
+            height: 100%;
+        }
+        /* Стили терминала (как в предыдущем коде, но без лишних отступов) */
+        .term {
+            background: #000;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            border: none;
+        }
+        .status {
+            display: flex;
+            justify-content: space-between;
+            padding: 8px 12px;
+            color: #0f0;
+            border-bottom: 1px solid #0f0;
+            font-size: 13px;
+        }
+        .screen {
+            background: #000;
+            flex: 1;
+            overflow-y: auto;
+            color: #0f0;
+            font-size: 14px;
+            line-height: 1.5;
+            padding: 10px;
+            white-space: pre-wrap;
+        }
+        .input-line {
+            display: flex;
+            align-items: center;
+            background: #000;
+            padding: 8px 12px;
+            border-top: 1px solid #0f0;
+        }
+        .prompt {
+            color: #0f0;
+            margin-right: 10px;
+        }
+        #cmd {
+            background: transparent;
+            border: none;
+            color: #0f0;
+            flex: 1;
+            outline: none;
+            font-family: monospace;
+            font-size: 14px;
+        }
+        button {
+            background: #000;
+            border: 1px solid #0f0;
+            color: #0f0;
+            padding: 4px 12px;
+            margin-left: 10px;
+            cursor: pointer;
+        }
+        button:hover {
+            background: #0f0;
+            color: #000;
+        }
+        .screen::-webkit-scrollbar {
+            width: 5px;
+            background: #000;
+        }
+        .screen::-webkit-scrollbar-thumb {
+            background: #0f0;
+        }
+    </style>
+</head>
+<body>
+<div class="boot-screen" id="bootScreen">
+    <div class="boot-content">
+        <div class="spinner"></div>
+        <div class="progress-bar">
+            <div class="progress-fill" id="progressFill"></div>
+        </div>
+        <div class="percent" id="percent">0%</div>
+        <div class="boot-text" id="bootText">Initializing system...</div>
+    </div>
+</div>
+<div class="terminal-container" id="terminalContainer">
+    <!-- точная копия терминала из предыдущего кода, с небольшими правками -->
+    <div class="term">
+        <div class="status">
+            <div><span style="display:inline-block;width:8px;height:8px;background:#0f0;margin-right:6px;"></span> PURE_SHELL</div>
+            <div>LVL <span id="lvl">0</span> | USER <span id="usr">guest</span> | <span id="pwd">/</span> | <span id="node">local</span></div>
+        </div>
+        <div class="screen" id="screen"><div id="log"></div></div>
+        <div class="input-line">
+            <span class="prompt" id="promptSym">$&gt;</span>
+            <input type="text" id="cmd" autofocus>
+            <button id="btn">⏎</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    // ========== АНИМАЦИЯ ЗАГРУЗКИ ==========
+    let progress = 0;
+    const progressFill = document.getElementById('progressFill');
+    const percentSpan = document.getElementById('percent');
+    const bootText = document.getElementById('bootText');
+    const bootScreen = document.getElementById('bootScreen');
+    const terminalContainer = document.getElementById('terminalContainer');
+    
+    const steps = [
+        { percent: 10, text: "CPU: OK" },
+        { percent: 25, text: "Memory test: passed" },
+        { percent: 40, text: "Storage devices: detected" },
+        { percent: 55, text: "Network interface: up" },
+        { percent: 70, text: "Loading kernel modules..." },
+        { percent: 85, text: "Starting system services..." },
+        { percent: 95, text: "Finalizing..." },
+        { percent: 100, text: "System ready. Starting terminal..." }
+    ];
+    
+    let stepIndex = 0;
+    const interval = setInterval(() => {
+        if (progress < 100) {
+            progress += 1;
+            progressFill.style.width = progress + "%";
+            percentSpan.innerText = progress + "%";
+            // обновляем текст по достижении порогов
+            if (stepIndex < steps.length && progress >= steps[stepIndex].percent) {
+                bootText.innerText = steps[stepIndex].text;
+                stepIndex++;
+            }
+        } else {
+            clearInterval(interval);
+            // небольшая задержка для плавности
+            setTimeout(() => {
+                bootScreen.style.opacity = "0";
+                setTimeout(() => {
+                    bootScreen.style.display = "none";
+                    terminalContainer.style.display = "block";
+                    // фокус на поле ввода после загрузки
+                    document.getElementById('cmd').focus();
+                }, 500);
+            }, 300);
+        }
+    }, 30); // плавное увеличение (всего ~3 секунды)
+    
+    // ========== ВЕСЬ ТЕРМИНАЛЬНЫЙ КОД (скопирован из предыдущей рабочей версии) ==========
+    // Он идентичен, но я вставлю его целиком, чтобы гарантировать работу.
+    // (из предыдущего ответа, с секретными командами, hack, nano, open и т.д.)
+    
+    // -------------- НАЧАЛО ТЕРМИНАЛА --------------
+    let powered = false, awaitingPass = false, level = 0, user = "guest", cwd = "/", node = "local";
+    let hackMode = false, hackNums = [], hackTO = null, crackMode = false, crackTO = null;
+    let nanoMode = false, nanoFile = null, nanoContent = "";
+    let processes = [{pid:1,name:"init"},{pid:2,name:"kthreadd"}];
+    let history = [], hIdx = -1, hTemp = "";
+    let ghostUnlocked = false, awaitingAuth = false, trustChain = 0;
+
+    const masterFS = {
+        "/": { type:"dir", content: {
+            "home": { type:"dir", content:{} },
+            "sys": { type:"dir", content:{"kernel.log":{type:"file",content:"Kernel 6.9"}} },
+            "secret": { type:"dir", content:{"roadmap.txt":{type:"file",content:"Slimes\nVacpack\nMechanics\nSpace\nStations\n3 planets\nDeath"}} },
+            "dev": { type:"dir", content:{"shm":{type:"dir",content:{}}} }
+        } }
+    };
+    function cloneFS(){ return JSON.parse(JSON.stringify(masterFS)); }
+    let nodes = {
+        local: { fs: cloneFS(), cwd: "/" },
+        dark: { fs: cloneFS(), cwd: "/" },
+        lab: { fs: cloneFS(), cwd: "/" }
+    };
+    function getFS(){ return nodes[node].fs; }
+    function getCwd(){ return nodes[node].cwd; }
+    function setCwd(p){ nodes[node].cwd = p; updateUI(); }
+
+    const logDiv = document.getElementById('log');
+    const cmdInp = document.getElementById('cmd');
+    async function add(t, err=false){
+        let d=document.createElement('div');
+        d.innerHTML=(err?"❌ ":" > ")+t.replace(/[&<>]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[m]));
+        logDiv.appendChild(d);
+        document.getElementById('screen').scrollTop=1e9;
+    }
+    async function clearScr(){ logDiv.innerHTML=''; await add("Screen cleared."); }
+    function updateUI(){
+        document.getElementById('lvl').innerText=level;
+        document.getElementById('usr').innerText=user;
+        document.getElementById('pwd').innerText=getCwd();
+        document.getElementById('node').innerText=node;
+        let pc = level>=5?"#":(level>=4?"$":(level>=3?">":(level>=2?"%":"&")));
+        document.getElementById('promptSym').innerHTML=`${user}@${node}:${getCwd()}${pc} `;
+    }
+
+    function normPath(p){
+        if(!p) return "/";
+        let parts=p.split('/').filter(x=>x!==""&&x!==".");
+        let stack=[];
+        for(let part of parts) part===".."?stack.pop():stack.push(part);
+        return "/"+stack.join('/');
+    }
+    function getNode(path){
+        let abs=path.startsWith("/")?normPath(path):normPath(getCwd()+"/"+path);
+        let parts=abs.split('/').slice(1);
+        let cur=getFS()["/"];
+        for(let p of parts){ if(!cur.content[p]) return null; cur=cur.content[p]; }
+        return cur;
+    }
+
+    async function ls(p){ let t=getNode(p||"."); if(!t||t.type!=="dir"){await add(`ls: ${p||"."}: not a directory`,true);return;} let out=Object.keys(t.content).map(n=>`${t.content[n].type==="dir"?"d":"-"} ${n}`).join("\n"); await add(out||"(empty)");}
+    async function cd(p){ if(!p)p="/"; let np=p.startsWith("/")?normPath(p):normPath(getCwd()+"/"+p); let t=getNode(np); if(!t||t.type!=="dir"){await add(`cd: ${p}: no such directory`,true);return;} setCwd(np); await add(`→ ${np}`);}
+    async function cat(file){ let n=getNode(file); if(!n||n.type!=="file"){await add(`cat: ${file}: not found`,true);return;} let abs=file.startsWith("/")?normPath(file):normPath(getCwd()+"/"+file); if(abs==="/dev/shm/secret.txt"&&getCwd()!=="/dev/shm"){await add(`cat: ${file}: not found`,true);return;} await add(n.content);}
+    async function touch(file){ let abs=file.startsWith("/")?normPath(file):normPath(getCwd()+"/"+file); let parts=abs.split('/'), name=parts.pop(), dirPath=parts.join('/')||'/'; let dir=getNode(dirPath); if(!dir||dir.type!=="dir"){await add(`touch: invalid path`,true);return;} dir.content[name]={type:"file",content:""}; await add(`Created ${abs}`);}
+    async function rm(file){ if(file==='/'){await add("rm: cannot remove root",true);return;} let n=getNode(file); if(!n){await add(`rm: ${file}: not found`,true);return;} let parts=file.split('/'), name=parts.pop(), dir=getNode(parts.join('/')||"/"); delete dir.content[name]; await add(`Removed ${file}`);}
+    async function nano(file){ let n=getNode(file); if(!n){ let dir=getNode("."); dir.content[file.split('/').pop()]={type:"file",content:""}; n=dir.content[file.split('/').pop()]; } nanoMode=true; nanoFile=file; nanoContent=n.content; await add(`Editing ${file}. Type :wq to save.`);}
+    async function hack(){ if(hackMode)return; hackNums=Array.from({length:5},()=>Math.floor(Math.random()*9)+1); await add(`🔓 HACK: Enter numbers: ${hackNums.join(" ")} (10s)`); hackMode=true; hackTO=setTimeout(()=>{ if(hackMode){ add("Timeout.",true); hackMode=false; } },10000);}
+    async function finishHack(inp){ if(!hackMode)return; clearTimeout(hackTO); let nums=inp.trim().split(/\s+/).map(Number); if(nums.length===5&&nums.every((v,i)=>v===hackNums[i])){ await add("✅ Hack successful. Level -> 3"); if(level<3)level=3; updateUI(); } else await add("❌ Wrong code.",true); hackMode=false;}
+    async function crack(){ if(crackMode)return; crackMode=true; await add("🔓 CRACK: Guess 5-letter word (hint: green slimy)"); crackTO=setTimeout(()=>{ if(crackMode){ add("Timeout.",true); crackMode=false; } },15000);}
+    async function finishCrack(inp){ if(!crackMode)return; clearTimeout(crackTO); if(inp.toLowerCase()==="slime"){ await add("✅ Crack successful. Level -> 2"); if(level<2)level=2; updateUI(); } else await add("❌ Wrong password.",true); crackMode=false;}
+    async function networkConnect(target){ if(nodes[target]){ node=target; await add(`Connected to ${target}`); updateUI(); } else await add(`Unknown node: ${target}`,true);}
+    async function ps(){ for(let p of processes) await add(`${p.pid}  ${p.name}`); }
+    async function kill(pid){ let idx=processes.findIndex(p=>p.pid==pid); if(idx>=0){ processes.splice(idx,1); await add(`Killed ${pid}`); } else await add(`Process ${pid} not found`,true);}
+    async function decode(arg){ if(arg.startsWith('hex:')){ try{ let hex=arg.slice(4); let out=hex.match(/.{1,2}/g).map(b=>String.fromCharCode(parseInt(b,16))).join(''); await add(`🔓 Decoded: ${out}`); }catch(e){ await add("HEX decode failed",true); } } else if(arg.startsWith('b64:')){ try{ let out=atob(arg.slice(4)); await add(`🔓 Decoded: ${out}`); }catch(e){ await add("Base64 decode failed",true); } } else { await add("decode hex:<hex> | decode b64:<base64>",true); } }
+    async function openWebsite(){ await add("🌐 Opening https://open.com ..."); window.open("https://open.com","_blank"); }
+    async function processInvisible(rawLine){ if(rawLine.startsWith("  ")){ let cmd=rawLine.trim().toLowerCase(); if(cmd==="ghost"&&ghostUnlocked){ await add("👻 Kenny's ghost: 'password is kenny'"); if(level<5)level=5; updateUI(); return true; } if(cmd==="cascade"&&level>=3){ await add("🌊 Cascade activated. Backdoor process 31337 created."); processes.push({pid:31337,name:"backdoor"}); return true; } if(cmd==="revelation"&&getCwd()==="/dev/shm"){ await add("📜 REVELATION: Access level -> GOD (5)"); if(level<5)level=5; updateUI(); return true; } } return false; }
+    async function auth(args){ if(args[0]==="slime_rancher"){ awaitingAuth=true; await add("Enter password:"); return true; } return false; }
+    async function processAuth(pwd){ if(pwd==="kenny"){ awaitingAuth=false; ghostUnlocked=true; await add("✅ Secret commands unlocked. Try '  ghost'"); return true; } else { await add("Wrong password.",true); awaitingAuth=false; return false; } }
+    async function help(){ await add("Commands: start setup, help, cls, login, logout, exit, ls, cd, cat, touch, rm, nano, hack, crack, network connect <local|dark|lab>, ps, kill <pid>, decode, open, //trust, mantra, kaizen, echo trust, explore, auth slime_rancher, [space][space]cascade, [space][space]ghost, [space][space]revelation"); }
+    async function login(u){ user=u; updateUI(); await add(`Welcome, ${u}`); }
+    async function logout(){ user="guest"; level=0; updateUI(); await add("Logged out."); }
+    async function exitSession(){ if(powered){ powered=false; awaitingPass=false; level=0; user="guest"; updateUI(); await clearScr(); } }
+    async function scan(){ await add("Scanning... 192.168.1.1, 10.0.0.5"); }
+    async function netstat(){ await add("Active: 0.0.0.0:22 LISTEN, 127.0.0.1:31337 ESTABLISHED"); }
+    async function ping(){ await add("PONG from localhost 8ms"); }
+    async function roadmap(){ await cat("/secret/roadmap.txt"); }
+    async function secrets(){ await add("secrets.enc is encrypted. Use decode."); }
+    async function echo(t){ await add(t); }
+    async function explore(){ await add("Wandering labyrinth..."); if(trustChain===4){ await add("🔓 Found /dev/shm/secret.txt"); let shm=getNode("/dev/shm"); if(shm&&!shm.content["secret.txt"]) shm.content["secret.txt"]={type:"file",content:"The truth awaits. Type '  revelation' here."}; } else await add("Something blocks. Need trust chain."); }
+    async function trustCmd(cmd){ if(cmd==='//trust')trustChain=1; else if(trustChain===1&&cmd==='mantra')trustChain=2; else if(trustChain===2&&cmd==='kaizen')trustChain=3; else if(trustChain===3&&cmd==='echo trust'){ trustChain=4; await add("🔓 Backdoor opened. Command '  cascade' available."); return; } if(cmd==='//trust'||cmd==='mantra'||cmd==='kaizen') await add(`Trust chain: step ${trustChain}/4`); }
+
+    async function processLine(rawLine){
+        if(awaitingAuth){ await processAuth(rawLine.trim()); return; }
+        if(hackMode){ await finishHack(rawLine); return; }
+        if(crackMode){ await finishCrack(rawLine); return; }
+        if(await processInvisible(rawLine)) return;
+        let trimmed=rawLine.trim(), parts=trimmed.split(/\s+/), cmd=parts[0].toLowerCase(), args=parts.slice(1);
+        let norm=trimmed.toLowerCase();
+        if(norm==='start setup'){
+            if(!powered&&!awaitingPass){ powered=true; await add("⏻ Booting..."); await new Promise(r=>setTimeout(r,300)); await add("🔌 Hardware init... OK"); await new Promise(r=>setTimeout(r,400)); await add("🧠 Neural module: absent"); await new Promise(r=>setTimeout(r,500)); await add("🔐 ENTER PASSWORD:"); awaitingPass=true; } else await add("System already running.");
+            return;
+        }
+        if(awaitingPass){
+            if(norm==='ох уж этот слайм ранчер'){ awaitingPass=false; level=1; user="user"; updateUI(); await add("✅ Access granted."); await new Promise(r=>setTimeout(r,500)); await clearScr(); await add("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"); await add("Commands: help, ls, cd, hack, crack, //trust, auth slime_rancher"); await add("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"); } else if(cmd==='cls'){ await clearScr(); await add("🔐 Enter password:"); } else await add("Wrong password.",true);
+            return;
+        }
+        if(!powered){ await add("Not started. Type 'start setup'",true); return; }
+        if(cmd==='//trust'){ await trustCmd('//trust'); await add("Trust established."); return; }
+        if(cmd==='mantra'){ await trustCmd('mantra'); await add("🧘 Mantra: 'Code is poetry'"); return; }
+        if(cmd==='kaizen'){ await trustCmd('kaizen'); return; }
+        if(trimmed.toLowerCase()==='echo trust'){ await trustCmd('echo trust'); return; }
+        if(cmd==='explore'){ await explore(); return; }
+        if(cmd==='auth'){ await auth(args); return; }
+        if(cmd==='network'&&args[0]==='connect'){ await networkConnect(args[1]); return; }
+        if(cmd==='decode'){ await decode(args.join(' ')); return; }
+        if(cmd==='open'){ await openWebsite(); return; }
+        if(cmd==='nano'){ await nano(args[0]); return; }
+        if(nanoMode){ if(trimmed===':wq'){ let target=getNode(nanoFile); if(target)target.content=nanoContent; nanoMode=false; await add(`Saved ${nanoFile}`); } else { nanoContent+=rawLine+"\n"; } return; }
+        switch(cmd){
+            case 'help': await help(); break; case 'cls': await clearScr(); break; case 'login': await login(args[0]); break; case 'logout': await logout(); break; case 'exit': await exitSession(); break;
+            case 'ls': await ls(args[0]); break; case 'cd': await cd(args[0]); break; case 'cat': await cat(args[0]); break; case 'touch': await touch(args[0]); break; case 'rm': await rm(args[0]); break;
+            case 'ps': await ps(); break; case 'kill': await kill(parseInt(args[0])); break; case 'scan': await scan(); break; case 'netstat': await netstat(); break; case 'ping': await ping(); break;
+            case 'roadmap': await roadmap(); break; case 'secrets': await secrets(); break; case 'echo': await echo(args.join(" ")); break;
+            default: await add(`Unknown: ${cmd}. Type help`,true);
+        }
+        updateUI();
+    }
+
+    async function onSubmit(){ let v=cmdInp.value; if(v.trim()==="") return; history.push(v); if(history.length>50) history.shift(); hIdx=history.length; cmdInp.value=""; await processLine(v); cmdInp.focus(); }
+    cmdInp.addEventListener('keydown',(e)=>{ if(e.key==='ArrowUp'){ e.preventDefault(); if(history.length===0) return; if(hIdx===history.length)hTemp=cmdInp.value; if(hIdx>0)hIdx--; cmdInp.value=history[hIdx]; } else if(e.key==='ArrowDown'){ e.preventDefault(); if(hIdx<history.length-1){ hIdx++; cmdInp.value=history[hIdx]; }else{ hIdx=history.length; cmdInp.value=hTemp; } } else if(e.key==='Enter') onSubmit(); });
+    document.getElementById('btn').addEventListener('click',onSubmit);
+    setInterval(()=>{ if(document.getElementById('cmd')) document.getElementById('cmd').focus(); },200);
+    updateUI();
+</script>
+</body>
+</html>
